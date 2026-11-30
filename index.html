@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-EiDGTpqukQUJhakimHKMLW7XDS5D7LMbQyI4+MODUqE='; style-src 'sha256-M0sPAiX1LK8rn4JmG1kLqz1RD2xn7ILQbjWPX8IfrwU='; img-src data:; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-dVr4AnAVnVGDPIBVcPnl/i2QZRWhV02XAiz6Hjd5DX8='; style-src 'sha256-M0sPAiX1LK8rn4JmG1kLqz1RD2xn7ILQbjWPX8IfrwU='; img-src data:; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#f7f6ef">
@@ -122,7 +122,7 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
     }
     survey={token:parts[1],slot,live:data.live===true,exp:data.exp};
     get('title').textContent=slot;
-    get('message').textContent=survey.live?'填好后点「提交给他」，回答会经加密发到他正在等你的点菜窗口。':'告诉他你的饭量和口味，再把完整回复发给他。';
+    get('message').textContent=survey.live?'告诉他开饭时的饭量和想吃的口味。提交后，他可以在自己的问卷里点开你的回复。':'填好饭量和口味后，把完整回复发给他，供他填写这顿的点菜问卷。';
     get('survey').hidden=get('reply-tools').hidden=false;
     get('share').textContent='分享我的回答'; get('copy').textContent='复制回答发给他';
     get('submit-answer').hidden=!survey.live;
@@ -173,7 +173,7 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
       await window.KitchenSurvey.sendReply(survey.token,answer,{signal:controller.signal});
       if(run!==version)return;
       button.textContent='已提交';
-      get('status').textContent='回答已发出。他的点菜窗口收到后，就会按你的饭量和口味推荐。';
+      get('status').textContent='你的偏好已发出。他会点开回复，补好自己的问卷，再提交选菜。';
     } catch {
       if(run!==version)return;
       button.textContent='重新提交'; button.disabled=false;
