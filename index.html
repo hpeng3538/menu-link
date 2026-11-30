@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ICVmeq4GqEVuNd3rMROOgGa0oBvFD05e8kohfOak19k='; style-src 'sha256-sH92qRFwBoGVLT9QTk7T9Dr8oFyzIPB7iKWulEAuQJQ='; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-EiDGTpqukQUJhakimHKMLW7XDS5D7LMbQyI4+MODUqE='; style-src 'sha256-M0sPAiX1LK8rn4JmG1kLqz1RD2xn7ILQbjWPX8IfrwU='; img-src data:; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#f7f6ef">
@@ -21,22 +21,35 @@ input[type=radio] {width:1.2rem;height:1.2rem;accent-color:#255e43} .time {white
 summary {cursor:pointer;padding:.4rem 0;min-height:40px} ol {padding:0 0 0 1.35rem;margin:.3rem 0} li {padding:0 0 .65rem .15rem}
 .actions {display:flex;flex-wrap:wrap;gap:.65rem;margin:.9rem 0} button {font:inherit;font-weight:650;border-radius:9px;border:1px solid #24583e;min-height:46px;padding:.5rem 1rem;background:#24583e;color:#fff;cursor:pointer}
 button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cursor:default} input:focus-visible,summary:focus-visible,button:focus-visible,textarea:focus-visible {outline:3px solid #ab582f;outline-offset:3px} textarea {display:block;width:100%;font:inherit;padding:.7rem;border-radius:8px;border:1px solid #8ba395}
+#survey {margin:1.25rem 0} #survey fieldset {background:#fff;border:1px solid #cfd8cb;border-radius:15px;padding:.9rem;margin:0 0 1.25rem} #survey legend {padding:0 .35rem;font-size:1.05rem}
+.options {display:flex;flex-wrap:wrap;gap:.5rem} .options label {display:flex;align-items:center;gap:.45rem;border:1px solid #cbd6ce;border-radius:.7rem;min-height:44px;padding:.4rem .7rem;cursor:pointer} .options label:has(input:checked) {background:#edf4ea;border-color:#27704c} .options input {margin:0}
+#taste-entry {display:block;margin-top:.65rem} #your-taste {display:block;width:100%;margin-top:.2rem;padding:.65rem;border:1px solid #8ba395;border-radius:8px;font:inherit} input:focus-visible {outline:3px solid #ab582f;outline-offset:3px}
   </style>
 </head>
 <body><main>
-  <h1>这顿想吃什么？</h1>
-  <p id="message" role="status">请打开对方发来的选菜链接。</p>
+  <h1 id="title">这顿想吃什么？</h1>
+  <p id="message" role="status">请打开对方发来的问卷或选菜链接。</p>
+  <form id="survey" hidden>
+    <fieldset><legend>到开饭时，你预计会有多饿？</legend><div class="options" id="hungers"></div></fieldset>
+    <fieldset><legend>这顿你想吃什么口味？</legend><div class="options" id="tastes"></div>
+      <label id="taste-entry" hidden>想吃的味道<input id="your-taste" maxlength="160" placeholder="比如蒜香，或想喝带点酸的热汤" disabled></label>
+    </fieldset>
+  </form>
   <section id="choices" hidden>
     <fieldset><legend>挑一道喜欢的</legend><div id="list"></div></fieldset>
+  </section>
+  <div id="reply-tools" hidden>
     <div class="actions">
+      <button type="button" id="submit-answer" hidden>提交给他</button>
       <button type="button" id="share" disabled>发送我的选择</button>
       <button type="button" class="secondary" id="copy" disabled>复制回复</button>
     </div>
     <p id="status" role="status"></p>
-    <label id="manual" hidden>长按复制这句回复<textarea readonly rows="2"></textarea></label>
-  </section>
+    <label id="manual" hidden>长按复制完整回复<textarea readonly rows="4"></textarea></label>
+  </div>
   <noscript><p>请开启浏览器的 JavaScript 以阅读链接。</p></noscript>
 </main>
+<script src="./kitchen-survey.js"></script>
 <script>
 (() => {
   'use strict';
@@ -46,7 +59,9 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
     if (text !== undefined) item.textContent = text;
     return item;
   };
-  let reply = '', version = 0;
+  const hungerLabels = {light:'不太饿',normal:'有点饿',hungry:'饿了',veryHungry:'很饿'};
+  const presets = ['随意','清淡','鲜香','酸甜','香辣','汤汤水水'];
+  let reply = '', version = 0, survey = null, delivery = null;
   function from64(part) {
     if (!/^[\w-]+$/.test(part)) throw Error('format');
     const binary = atob(part.replace(/-/g, '+').replace(/_/g, '/'));
@@ -59,13 +74,117 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
       option.steps.every(step => typeof step === 'string' && step.trim() && step.length <= 512);
   }
   function clear() {
+    delivery?.abort();
+    delivery=null;
     reply = '';
+    survey = null;
+    get('title').textContent = '这顿想吃什么？';
+    get('survey').reset();
+    for(const fieldset of get('survey').querySelectorAll('fieldset'))fieldset.disabled=false;
+    get('your-taste').disabled = true;
+    get('your-taste').setCustomValidity('');
+    get('taste-entry').hidden = get('survey').hidden = get('reply-tools').hidden = true;
     get('choices').hidden = true;
     get('list').replaceChildren();
     get('status').textContent = '';
     get('manual').hidden = true;
     get('share').disabled = get('copy').disabled = true;
+    get('submit-answer').hidden=true;
+    get('submit-answer').disabled=false;
+    get('submit-answer').textContent='提交给他';
   }
+  function choice(container,name,value,title,checked=false) {
+    const label=node('label'), input=node('input');
+    input.type='radio'; input.name=name; input.value=value; input.required=true; input.defaultChecked=checked;
+    label.append(input,document.createTextNode(title)); get(container).append(label);
+  }
+  for (const [value,title] of Object.entries(hungerLabels)) choice('hungers','hunger',value,title);
+  for (const taste of presets) choice('tastes','taste',taste,taste,taste==='随意');
+  choice('tastes','taste','custom','其他，我自己填');
+  function showSurvey(parts) {
+    if(parts.length!==3 || !/^[\w-]{22}$/.test(parts[1]) || parts[2].length>512) throw Error('invalid survey');
+    const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(from64(parts[2])));
+    if(!data || !['早餐','午餐','晚餐'].includes(data.meal) ||
+      (data.time!==undefined && (typeof data.time!=='string' || (data.time && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(data.time)))) ||
+      (data.live!==undefined && typeof data.live!=='boolean') || (data.exp!==undefined && (!Number.isSafeInteger(data.exp) || data.exp<=0))) throw Error('invalid meal');
+    let dateLabel='这顿';
+    if (data.date!==undefined && data.date!=='') {
+      if(typeof data.date!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.date))throw Error('invalid date');
+      const day=Date.parse(data.date+'T00:00:00Z');
+      if(!Number.isFinite(day) || new Date(day).toISOString().slice(0,10)!==data.date)throw Error('invalid date');
+      const [,month,num]=data.date.split('-');
+      dateLabel=Number(month)+' 月 '+Number(num)+' 日';
+    }
+    const slot=dateLabel+data.meal+(data.time?' · '+data.time:'');
+    if(data.exp && data.exp<=Date.now()){
+      get('message').textContent='这次问卷已过期，请让对方重新发一份。';
+      return;
+    }
+    survey={token:parts[1],slot,live:data.live===true,exp:data.exp};
+    get('title').textContent=slot;
+    get('message').textContent=survey.live?'填好后点「提交给他」，回答会经加密发到他正在等你的点菜窗口。':'告诉他你的饭量和口味，再把完整回复发给他。';
+    get('survey').hidden=get('reply-tools').hidden=false;
+    get('share').textContent='分享我的回答'; get('copy').textContent='复制回答发给他';
+    get('submit-answer').hidden=!survey.live;
+    get('share').hidden=survey.live || !navigator.share;
+    get('share').disabled=get('copy').disabled=false;
+  }
+  get('survey').addEventListener('submit',event=>event.preventDefault());
+  get('survey').addEventListener('input',event=>{
+    const custom=get('survey').elements.taste.value==='custom';
+    get('taste-entry').hidden=get('your-taste').disabled=!custom;
+    get('your-taste').setCustomValidity('');
+    if(custom && event.target.name==='taste')get('your-taste').focus();
+    get('manual').hidden=true; get('status').textContent='';
+  });
+  function surveyAnswer() {
+    if(survey.exp && survey.exp<=Date.now()){
+      get('status').textContent='这次问卷已过期，请让对方重新发一份。';
+      return null;
+    }
+    const form=get('survey'), hunger=form.elements.hunger.value, choice=form.elements.taste.value;
+    const custom=choice==='custom', field=get('your-taste');
+    const taste=custom?field.value.replace(/[\s\u0000-\u001f\u007f]+/gu,' ').trim():choice;
+    field.setCustomValidity(custom && (!taste || Array.from(taste).length>80)?'请写 1 到 80 个字的口味。':'');
+    if(!form.reportValidity())return null;
+    return {hunger,taste,tasteMode:custom?'custom':'preset'};
+  }
+  function replyText() {
+    if(!survey)return reply;
+    const answer=surveyAnswer();
+    if(!answer)return '';
+    const {hunger,taste}=answer;
+    const data=new TextEncoder().encode(JSON.stringify(answer));
+    const encoded=btoa(String.fromCharCode(...data)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    return survey.slot+'开饭时，我预计'+hungerLabels[hunger]+'。'+(taste==='随意'?'口味随意。':'想吃「'+taste+'」。')+'\nKITCHEN1.'+survey.token+'.'+encoded;
+  }
+  get('submit-answer').addEventListener('click',async()=>{
+    if(!survey?.live || delivery)return;
+    const answer=surveyAnswer();
+    if(!answer)return;
+    const run=version, controller=new AbortController();
+    delivery=controller;
+    const button=get('submit-answer');
+    button.disabled=true;
+    for(const group of get('survey').querySelectorAll('fieldset'))group.disabled=true;
+    get('status').textContent='正在发送回答…';
+    const timer=setTimeout(()=>controller.abort(),12000);
+    try {
+      await window.KitchenSurvey.sendReply(survey.token,answer,{signal:controller.signal});
+      if(run!==version)return;
+      button.textContent='已提交';
+      get('status').textContent='回答已发出。他的点菜窗口收到后，就会按你的饭量和口味推荐。';
+    } catch {
+      if(run!==version)return;
+      button.textContent='重新提交'; button.disabled=false;
+      for(const group of get('survey').querySelectorAll('fieldset'))group.disabled=false;
+      get('share').hidden=!navigator.share;
+      get('status').textContent='这次未能确认送达。可以重试，也可以复制完整回答发给他。';
+    } finally {
+      clearTimeout(timer);
+      if(run===version)delivery=null;
+    }
+  });
   function render(options) {
     get('message').textContent = '选好后，把回复发给对方。';
     for (const option of options) {
@@ -87,15 +206,17 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
       get('list').append(card);
     }
     get('share').hidden = !navigator.share;
-    get('choices').hidden = false;
+    get('share').textContent = '发送我的选择'; get('copy').textContent = '复制回复';
+    get('choices').hidden = get('reply-tools').hidden = false;
   }
   async function open() {
     const run = ++version;
     clear();
-    if (!location.hash) { get('message').textContent = '请打开对方发来的选菜链接。'; return; }
+    if (!location.hash) { get('message').textContent = '请打开对方发来的问卷或选菜链接。'; return; }
     try {
       if (location.hash.length > 20500) throw Error('length');
       const parts = location.hash.split('.');
+      if(parts[0]==='#ask=v1') {showSurvey(parts); return;}
       if (parts.length !== 4 || parts[0] !== '#meal=v1') throw Error('format');
       const [key, iv, sealed] = parts.slice(1).map(from64);
       if (key.length !== 32 || iv.length !== 12 || sealed.length < 17 || sealed.length > 15016) throw Error('length');
@@ -105,23 +226,26 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
       if (menu.v !== 1 || !Array.isArray(menu.options) || menu.options.length < 1 || menu.options.length > 3 || !menu.options.every(validOption)) throw Error('contents');
       if (run === version) render(menu.options);
     } catch {
-      if (run === version) get('message').textContent = '这个链接没有完整打开，请让对方重新发送选菜链接。';
+      if (run === version) get('message').textContent = '链接没有完整打开，请让对方重新发送。';
     }
   }
   get('share').addEventListener('click', async () => {
-    if (!reply) return;
-    try { await navigator.share({text:reply}); } catch (error) {
-      if (error.name !== 'AbortError') get('status').textContent = '可以点「复制回复」后发给对方。';
+    const text=replyText(), run=version;
+    if (!text) return;
+    try { await navigator.share({text}); } catch (error) {
+      if (run===version && error.name !== 'AbortError') get('status').textContent = '可以复制完整回复，再发给对方。';
     }
   });
   get('copy').addEventListener('click', async () => {
-    if (!reply) return;
-    try { await navigator.clipboard.writeText(reply); get('status').textContent = '回复已复制，可以发给对方。'; }
+    const text=replyText(), run=version;
+    if (!text) return;
+    try { await navigator.clipboard.writeText(text); if(run===version)get('status').textContent = '回复已复制，可以发给对方。'; }
     catch {
+      if(run!==version)return;
       const manual = get('manual');
       manual.hidden = false;
       const input = manual.querySelector('textarea');
-      input.value = reply; input.focus(); input.select();
+      input.value = text; input.focus(); input.select();
     }
   });
   window.addEventListener('hashchange', open);
