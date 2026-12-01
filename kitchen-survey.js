@@ -5,7 +5,14 @@
   const lifetime = 2 * 60 * 60 * 1000;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder('utf-8', {fatal:true});
-  const hungers = ['light','normal','hungry','veryHungry'];
+  const oldHungerLabels = new Map([['light','不太饿'],['normal','有点饿'],['hungry','饿了'],['veryHungry','很饿']]);
+  function isValidHunger(value) {
+    if (typeof value==='number') return Number.isInteger(value) && value>=1 && value<=10;
+    return typeof value==='string' && (/^(?:[1-9]|10)$/.test(value) || oldHungerLabels.has(value));
+  }
+  function hungerLabel(value) {
+    return isValidHunger(value) ? oldHungerLabels.get(value) || String(value)+'/10' : '';
+  }
   const presets = ['随意','清淡','鲜香','酸甜','香辣','汤汤水水'];
   const encode = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
   function decode(text) {
@@ -16,10 +23,10 @@
     if (typeof token!=='string' || !/^[A-Za-z0-9_-]{22}$/.test(token) || encode(decode(token))!==token) throw Error('问卷标识无效。');
   }
   function answers(input) {
-    if (!input || !hungers.includes(input.hunger) || !['preset','custom'].includes(input.tasteMode) || typeof input.taste!=='string') throw Error('请填好开饭时的饥饿程度和想吃的口味。');
+    if (!input || !isValidHunger(input.hunger) || !['preset','custom'].includes(input.tasteMode) || typeof input.taste!=='string') throw Error('请填好开饭时的饥饿程度和想吃的口味。');
     const taste=input.taste.trim();
     if (!taste || [...taste].length>80 || /[\u0000-\u001f\u007f]/u.test(taste) || (input.tasteMode==='preset' && !presets.includes(taste))) throw Error('口味内容无效。');
-    return {hunger:input.hunger,taste,tasteMode:input.tasteMode};
+    return {hunger:String(input.hunger),taste,tasteMode:input.tasteMode};
   }
   function createSurvey({date,meal,time=''}) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !['早餐','午餐','晚餐'].includes(meal) || (time && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))) throw Error('请核对用餐日期和开饭时间。');
@@ -112,5 +119,5 @@
       throw error;
     }
   }
-  globalThis.KitchenSurvey={createSurvey,readSurveyReply,sendReply,watchReply};
+  globalThis.KitchenSurvey={createSurvey,readSurveyReply,sendReply,watchReply,hungerLabel,isValidHunger};
 })();

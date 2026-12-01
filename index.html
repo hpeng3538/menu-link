@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-dVr4AnAVnVGDPIBVcPnl/i2QZRWhV02XAiz6Hjd5DX8='; style-src 'sha256-M0sPAiX1LK8rn4JmG1kLqz1RD2xn7ILQbjWPX8IfrwU='; img-src data:; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-PzpuKgp9bv7XF3yg63v6Mz9bv6q0EeWtqkAa/2aZi/w='; style-src 'sha256-cV+6EMahOqrJziv1y86/aErlpoHwns5eUYKB2InsDY0='; img-src data:; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#f7f6ef">
@@ -24,13 +24,14 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
 #survey {margin:1.25rem 0} #survey fieldset {background:#fff;border:1px solid #cfd8cb;border-radius:15px;padding:.9rem;margin:0 0 1.25rem} #survey legend {padding:0 .35rem;font-size:1.05rem}
 .options {display:flex;flex-wrap:wrap;gap:.5rem} .options label {display:flex;align-items:center;gap:.45rem;border:1px solid #cbd6ce;border-radius:.7rem;min-height:44px;padding:.4rem .7rem;cursor:pointer} .options label:has(input:checked) {background:#edf4ea;border-color:#27704c} .options input {margin:0}
 #taste-entry {display:block;margin-top:.65rem} #your-taste {display:block;width:100%;margin-top:.2rem;padding:.65rem;border:1px solid #8ba395;border-radius:8px;font:inherit} input:focus-visible {outline:3px solid #ab582f;outline-offset:3px}
-  </style>
+  #hungers {display:grid;grid-template-columns:repeat(5,minmax(0,1fr))} #hungers label {position:relative;justify-content:center;font-weight:600;padding:.25rem} #hungers label:has(input:checked) {background:#24583e;color:#fff} #hungers label:focus-within {outline:3px solid #ab582f;outline-offset:2px} #hungers input {position:absolute;opacity:0} #hunger-guide {color:#4c6355;font-size:.94rem;margin:0 0 .6rem}
+</style>
 </head>
 <body><main>
   <h1 id="title">这顿想吃什么？</h1>
   <p id="message" role="status">请打开对方发来的问卷或选菜链接。</p>
   <form id="survey" hidden>
-    <fieldset><legend>到开饭时，你预计会有多饿？</legend><div class="options" id="hungers"></div></fieldset>
+    <fieldset aria-describedby="hunger-guide"><legend>到开饭时，我们预计会有多饿？</legend><p id="hunger-guide">1 分 = 一点也不饿，10 分 = 非常饿</p><div class="options" id="hungers"></div></fieldset>
     <fieldset><legend>这顿你想吃什么口味？</legend><div class="options" id="tastes"></div>
       <label id="taste-entry" hidden>想吃的味道<input id="your-taste" maxlength="160" placeholder="比如蒜香，或想喝带点酸的热汤" disabled></label>
     </fieldset>
@@ -59,7 +60,6 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
     if (text !== undefined) item.textContent = text;
     return item;
   };
-  const hungerLabels = {light:'不太饿',normal:'有点饿',hungry:'饿了',veryHungry:'很饿'};
   const presets = ['随意','清淡','鲜香','酸甜','香辣','汤汤水水'];
   let reply = '', version = 0, survey = null, delivery = null;
   function from64(part) {
@@ -98,7 +98,7 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
     input.type='radio'; input.name=name; input.value=value; input.required=true; input.defaultChecked=checked;
     label.append(input,document.createTextNode(title)); get(container).append(label);
   }
-  for (const [value,title] of Object.entries(hungerLabels)) choice('hungers','hunger',value,title);
+  for (let score=1;score<=10;score++) choice('hungers','hunger',String(score),String(score));
   for (const taste of presets) choice('tastes','taste',taste,taste,taste==='随意');
   choice('tastes','taste','custom','其他，我自己填');
   function showSurvey(parts) {
@@ -122,7 +122,7 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
     }
     survey={token:parts[1],slot,live:data.live===true,exp:data.exp};
     get('title').textContent=slot;
-    get('message').textContent=survey.live?'告诉他开饭时的饭量和想吃的口味。提交后，他可以在自己的问卷里点开你的回复。':'填好饭量和口味后，把完整回复发给他，供他填写这顿的点菜问卷。';
+    get('message').textContent=survey.live?'估一下你们两人开饭时有多饿，再选你想吃的口味。提交后，他可以在自己的问卷里点开你的回复。':'填好你们的饥饿程度和你想吃的口味后，把完整回复发给他，供他填写这顿的点菜问卷。';
     get('survey').hidden=get('reply-tools').hidden=false;
     get('share').textContent='分享我的回答'; get('copy').textContent='复制回答发给他';
     get('submit-answer').hidden=!survey.live;
@@ -156,7 +156,7 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
     const {hunger,taste}=answer;
     const data=new TextEncoder().encode(JSON.stringify(answer));
     const encoded=btoa(String.fromCharCode(...data)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-    return survey.slot+'开饭时，我预计'+hungerLabels[hunger]+'。'+(taste==='随意'?'口味随意。':'想吃「'+taste+'」。')+'\nKITCHEN1.'+survey.token+'.'+encoded;
+    return survey.slot+'开饭时，我们预计的饥饿程度是 '+hunger+'/10。'+(taste==='随意'?'口味随意。':'想吃「'+taste+'」。')+'\nKITCHEN1.'+survey.token+'.'+encoded;
   }
   get('submit-answer').addEventListener('click',async()=>{
     if(!survey?.live || delivery)return;
