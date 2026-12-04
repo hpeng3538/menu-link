@@ -14,6 +14,7 @@
     return isValidHunger(value) ? oldHungerLabels.get(value) || String(value)+'/10' : '';
   }
   const presets = ['随意','清淡','鲜香','酸甜','香辣','汤汤水水'];
+  const isServeTime = value => typeof value==='string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
   const encode = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
   function decode(text) {
     if (!/^[A-Za-z0-9_-]+$/.test(text)) throw Error('回复格式有误。');
@@ -26,10 +27,11 @@
     if (!input || !isValidHunger(input.hunger) || !['preset','custom'].includes(input.tasteMode) || typeof input.taste!=='string') throw Error('请填好开饭时的饥饿程度和想吃的口味。');
     const taste=input.taste.trim();
     if (!taste || [...taste].length>80 || /[\u0000-\u001f\u007f]/u.test(taste) || (input.tasteMode==='preset' && !presets.includes(taste))) throw Error('口味内容无效。');
-    return {hunger:String(input.hunger),taste,tasteMode:input.tasteMode};
+    if (input.serveTime!==undefined && input.serveTime!=='' && !isServeTime(input.serveTime)) throw Error('请核对预计开饭时间。');
+    return {hunger:String(input.hunger),taste,tasteMode:input.tasteMode,...(input.serveTime?{serveTime:input.serveTime}:{})};
   }
   function createSurvey({date,meal,time=''}) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !['早餐','午餐','晚餐'].includes(meal) || (time && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))) throw Error('请核对用餐日期和开饭时间。');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !['早餐','午餐','晚餐'].includes(meal) || (time && !isServeTime(time))) throw Error('请核对用餐日期和开饭时间。');
     const token=encode(crypto.getRandomValues(new Uint8Array(16)));
     const expiresAt=Date.now()+lifetime;
     const params=encode(encoder.encode(JSON.stringify({date,meal,time,exp:expiresAt,live:true})));
