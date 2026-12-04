@@ -30,12 +30,37 @@
     if (input.serveTime!==undefined && input.serveTime!=='' && !isServeTime(input.serveTime)) throw Error('请核对预计开饭时间。');
     return {hunger:String(input.hunger),taste,tasteMode:input.tasteMode,...(input.serveTime?{serveTime:input.serveTime}:{})};
   }
-  function createSurvey({date,meal,time=''}) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !['早餐','午餐','晚餐'].includes(meal) || (time && !isServeTime(time))) throw Error('请核对用餐日期和开饭时间。');
-    const token=encode(crypto.getRandomValues(new Uint8Array(16)));
+  const meals=['早餐','午餐','晚餐'];
+  const dayMs=86400000;
+  const noTime=24*60;
+  // #q layout: reply secret (16 bytes), UTC meal day (4), serving minute (2),
+  // meal and delivery mode (1), and expiry in Unix milliseconds (6), big-endian.
+  function createSurvey({date,meal,time='',live=true}) {
+    const midnight=Date.parse(date+'T00:00:00Z');
+    if (typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(midnight)||
+        new Date(midnight).toISOString().slice(0,10)!==date||!meals.includes(meal)||
+        (time!==''&&!isServeTime(time))||typeof live!=='boolean') throw Error('请核对用餐日期和开饭时间。');
+    const bytes=new Uint8Array(29),view=new DataView(bytes.buffer);
+    const secret=bytes.subarray(0,16);
+    crypto.getRandomValues(secret);
     const expiresAt=Date.now()+lifetime;
-    const params=encode(encoder.encode(JSON.stringify({date,meal,time,exp:expiresAt,live:true})));
-    return {token,expiresAt,url:viewer+'#ask=v1.'+token+'.'+params};
+    view.setInt32(16,midnight/dayMs);
+    view.setUint16(20,time?Number(time.slice(0,2))*60+Number(time.slice(3)):noTime);
+    view.setUint8(22,meals.indexOf(meal)+(live?3:0));
+    view.setUint16(23,Math.floor(expiresAt/2**32));
+    view.setUint32(25,expiresAt%2**32);
+    return {token:encode(secret),expiresAt,url:viewer+'?2#q'+encode(bytes)};
+  }
+  function readCompactSurvey(hash) {
+    if(typeof hash!=='string'||!/^#q[A-Za-z0-9_-]{39}$/.test(hash)) throw Error('问卷链接无效。');
+    const encoded=hash.slice(2),bytes=decode(encoded),view=new DataView(bytes.buffer);
+    const day=view.getInt32(16),minute=view.getUint16(20),mode=view.getUint8(22);
+    const exp=view.getUint16(23)*2**32+view.getUint32(25);
+    const date=new Date(day*dayMs);
+    if(encode(bytes)!==encoded||minute>noTime||mode>=6||!exp||
+        !Number.isFinite(date.valueOf())||date.getUTCFullYear()<0||date.getUTCFullYear()>9999) throw Error('问卷链接无效。');
+    const time=minute===noTime?'':[Math.floor(minute/60),minute%60].map(n=>String(n).padStart(2,'0')).join(':');
+    return {token:encode(bytes.subarray(0,16)),date:date.toISOString().slice(0,10),meal:meals[mode%3],time,exp,live:mode>=3};
   }
   function readSurveyReply(text,token) {
     checkToken(token);
@@ -121,5 +146,5 @@
       throw error;
     }
   }
-  globalThis.KitchenSurvey={createSurvey,readSurveyReply,sendReply,watchReply,hungerLabel,isValidHunger};
+  globalThis.KitchenSurvey={createSurvey,readCompactSurvey,readSurveyReply,sendReply,watchReply,hungerLabel,isValidHunger};
 })();

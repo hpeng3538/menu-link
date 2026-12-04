@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-fZTAEwh1PH4398624Au0fBX6RJuvT5HCqk6LFbEWYlg='; style-src 'sha256-7ydZU8mW0WKkpaeUpouSFCpaIdePdmmrEO+zwc+DI0k='; img-src data:; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-2NcsqxDjmH7SOZIc1OJb8fOYDVwaNCQl5/RqhxKhmEk='; style-src 'sha256-WgUiZ+93SUTUB24lZc73GiNT6jARX+kqgIlH+LaSP2s='; img-src data:; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#f7f6ef">
@@ -23,14 +23,15 @@ summary {cursor:pointer;padding:.4rem 0;min-height:40px} ol {padding:0 0 0 1.35r
 button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cursor:default} input:focus-visible,summary:focus-visible,button:focus-visible,textarea:focus-visible {outline:3px solid #ab582f;outline-offset:3px} textarea {display:block;width:100%;font:inherit;padding:.7rem;border-radius:8px;border:1px solid #8ba395}
 #survey {margin:1.25rem 0} #survey fieldset {background:#fff;border:1px solid #cfd8cb;border-radius:15px;padding:.9rem;margin:0 0 1.25rem} #survey legend {padding:0 .35rem;font-size:1.05rem}
 .options {display:flex;flex-wrap:wrap;gap:.5rem} .options label {display:flex;align-items:center;gap:.45rem;border:1px solid #cbd6ce;border-radius:.7rem;min-height:44px;padding:.4rem .7rem;cursor:pointer} .options label:has(input:checked) {background:#edf4ea;border-color:#27704c} .options input {margin:0}
+#hungers {display:grid;grid-template-columns:repeat(5,minmax(0,1fr))} #hungers label {position:relative;justify-content:center;font-weight:600;padding:.25rem} #hungers label:has(input:checked) {background:#24583e;color:#fff} #hungers label:focus-within {outline:3px solid #ab582f;outline-offset:2px} #hungers input {position:absolute;opacity:0} #hunger-guide {color:#4c6355;font-size:.94rem;margin:0 0 .6rem}
 #taste-entry {display:block;margin-top:.65rem} #your-taste {display:block;width:100%;margin-top:.2rem;padding:.65rem;border:1px solid #8ba395;border-radius:8px;font:inherit} input:focus-visible {outline:3px solid #ab582f;outline-offset:3px}
 #guest-serve-time {font:inherit;color:inherit;padding:.4rem .65rem;min-height:44px;border:1px solid #8ba395;border-radius:8px;background:#fff}
-  #hungers {display:grid;grid-template-columns:repeat(5,minmax(0,1fr))} #hungers label {position:relative;justify-content:center;font-weight:600;padding:.25rem} #hungers label:has(input:checked) {background:#24583e;color:#fff} #hungers label:focus-within {outline:3px solid #ab582f;outline-offset:2px} #hungers input {position:absolute;opacity:0} #hunger-guide {color:#4c6355;font-size:.94rem;margin:0 0 .6rem}
-</style>
+  </style>
 </head>
 <body><main>
   <h1 id="title">这顿想吃什么？</h1>
   <p id="message" role="status">请打开对方发来的问卷或选菜链接。</p>
+  <button type="button" class="secondary" id="retry-menu" hidden>重新打开菜单</button>
   <form id="survey" hidden>
     <fieldset><legend><label for="guest-serve-time">预计几点开饭（选填）</label></legend><input id="guest-serve-time" name="serveTime" type="time"></fieldset>
     <fieldset aria-describedby="hunger-guide"><legend>到开饭时，我们预计会有多饿？</legend><p id="hunger-guide">1 分 = 一点也不饿，10 分 = 非常饿</p><div class="options" id="hungers"></div></fieldset>
@@ -52,7 +53,8 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
   </div>
   <noscript><p>请开启浏览器的 JavaScript 以阅读链接。</p></noscript>
 </main>
-<script src="./kitchen-survey.js?v=2"></script>
+<script src="./kitchen-survey.js?v=3"></script>
+<script src="./kitchen-menu-link.js?v=1"></script>
 <script>
 (() => {
   'use strict';
@@ -68,6 +70,12 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
     if (!/^[\w-]+$/.test(part)) throw Error('format');
     const binary = atob(part.replace(/-/g, '+').replace(/_/g, '/'));
     return Uint8Array.from(binary, c => c.charCodeAt(0));
+  }
+  function videoUrl(video) {
+    if(!video || typeof video.bvid!=='string' || !/^BV[0-9A-Za-z]{10}$/.test(video.bvid) ||
+       ![video.author,video.title].every(value => typeof value==='string' && value.trim() && !/[\u0000-\u001f\u007f]/u.test(value)) ||
+       video.author.length>100 || video.title.length>200)return null;
+    return 'https://www.bilibili.com/video/'+video.bvid+'/';
   }
   function validOption(option) {
     return option && typeof option.name === 'string' && option.name.trim() && option.name.length <= 64 &&
@@ -87,6 +95,7 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
     get('your-taste').setCustomValidity('');
     get('taste-entry').hidden = get('survey').hidden = get('reply-tools').hidden = true;
     get('choices').hidden = true;
+    get('retry-menu').hidden = true;
     get('list').replaceChildren();
     get('status').textContent = '';
     get('manual').hidden = true;
@@ -103,9 +112,8 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
   for (let score=1;score<=10;score++) choice('hungers','hunger',String(score),String(score));
   for (const taste of presets) choice('tastes','taste',taste,taste,taste==='随意');
   choice('tastes','taste','custom','其他，我自己填');
-  function showSurvey(parts) {
-    if(parts.length!==3 || !/^[\w-]{22}$/.test(parts[1]) || parts[2].length>512) throw Error('invalid survey');
-    const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(from64(parts[2])));
+  function showSurvey(token,data) {
+    if(!/^[\w-]{22}$/.test(token))throw Error('invalid survey');
     if(!data || !['早餐','午餐','晚餐'].includes(data.meal) ||
       (data.time!==undefined && (typeof data.time!=='string' || (data.time && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(data.time)))) ||
       (data.live!==undefined && typeof data.live!=='boolean') || (data.exp!==undefined && (!Number.isSafeInteger(data.exp) || data.exp<=0))) throw Error('invalid meal');
@@ -122,7 +130,7 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
       get('message').textContent='这次问卷已过期，请让对方重新发一份。';
       return;
     }
-    survey={token:parts[1],slot,live:data.live===true,exp:data.exp};
+    survey={token,slot,live:data.live===true,exp:data.exp};
     get('guest-serve-time').value=data.time||'';
     get('title').textContent=slot;
     get('message').textContent=survey.live?'估一下你们两人开饭时有多饿，再选你想吃的口味。提交后，他可以在自己的问卷里点开你的回复。':'填好你们的饥饿程度和你想吃的口味后，把完整回复发给他，供他填写这顿的点菜问卷。';
@@ -203,8 +211,25 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
         get('share').disabled = get('copy').disabled = false;
       });
       const instructions = node('details'), steps = node('ol');
-      for (const text of option.steps) steps.append(node('li', text));
+      const url=videoUrl(option.sourceVideo);
+      const footnote=url?'B 站原视频 · '+option.sourceVideo.author+' · '+url:'';
+      for(let [i,text] of option.steps.entries()){
+        if(footnote && i===option.steps.length-1){
+          if(text===footnote)continue;
+          if(text.endsWith('\n'+footnote))text=text.slice(0,-footnote.length-1);
+        }
+        steps.append(node('li',text));
+      }
       instructions.append(node('summary', '看看做法'), steps);
+      if(url){
+        const credit=node('p'), link=node('a','B 站原视频 · '+option.sourceVideo.title);
+        link.href=url;link.target='_blank';link.rel='noopener noreferrer';
+        credit.append(link,document.createTextNode(' · '+option.sourceVideo.author));
+        instructions.append(credit);
+        if(typeof option.sourceNote==='string' && option.sourceNote.trim() && option.sourceNote.length<=512){
+          instructions.append(node('p',option.sourceNote));
+        }
+      }
       card.append(label, instructions);
       get('list').append(card);
     }
@@ -212,26 +237,57 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
     get('share').textContent = '发送我的选择'; get('copy').textContent = '复制回复';
     get('choices').hidden = get('reply-tools').hidden = false;
   }
+  async function readEmbeddedMenu(parts) {
+    if (parts.length !== 4 || parts[0] !== '#meal=v1') throw Error('format');
+    const [key, iv, sealed] = parts.slice(1).map(from64);
+    if (key.length !== 32 || iv.length !== 12 || sealed.length < 17 || sealed.length > 15016) throw Error('length');
+    const cryptoKey = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['decrypt']);
+    const plain = await crypto.subtle.decrypt({name:'AES-GCM', iv}, cryptoKey, sealed);
+    return JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(plain));
+  }
   async function open() {
     const run = ++version;
     clear();
-    if (!location.hash) { get('message').textContent = '请打开对方发来的问卷或选菜链接。'; return; }
+    const hash=location.hash;
+    if (!hash) { get('message').textContent = '请打开对方发来的问卷或选菜链接。'; return; }
     try {
-      if (location.hash.length > 20500) throw Error('length');
-      const parts = location.hash.split('.');
-      if(parts[0]==='#ask=v1') {showSurvey(parts); return;}
-      if (parts.length !== 4 || parts[0] !== '#meal=v1') throw Error('format');
-      const [key, iv, sealed] = parts.slice(1).map(from64);
-      if (key.length !== 32 || iv.length !== 12 || sealed.length < 17 || sealed.length > 15016) throw Error('length');
-      const cryptoKey = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['decrypt']);
-      const plain = await crypto.subtle.decrypt({name:'AES-GCM', iv}, cryptoKey, sealed);
-      const menu = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(plain));
+      if (hash.length > 20500) throw Error('length');
+      if(hash.startsWith('#q')){
+        const data=window.KitchenSurvey.readCompactSurvey(hash);
+        showSurvey(data.token,data);
+        return;
+      }
+      const parts = hash.split('.');
+      if(parts[0]==='#ask=v1') {
+        if(parts.length!==3 || parts[2].length>512)throw Error('invalid survey');
+        showSurvey(parts[1],JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(from64(parts[2]))));
+        return;
+      }
+      let menu;
+      if(hash.startsWith('#m') && !hash.startsWith('#meal=')){
+        get('message').textContent='正在打开这次的菜单…';
+        delivery=new AbortController();
+        menu=await window.KitchenMenuLink.read(hash,{signal:delivery.signal});
+      } else {
+        menu=await readEmbeddedMenu(parts);
+      }
       if (menu.v !== 1 || !Array.isArray(menu.options) || menu.options.length < 1 || menu.options.length > 3 || !menu.options.every(validOption)) throw Error('contents');
       if (run === version) render(menu.options);
-    } catch {
-      if (run === version) get('message').textContent = '链接没有完整打开，请让对方重新发送。';
+    } catch (error) {
+      if (run !== version) return;
+      if(error.code==='unavailable'){
+        get('message').textContent='菜单暂时没有加载成功，请确认网络后重试。';
+        get('retry-menu').hidden=false;
+      } else if(error.code==='expired'){
+        get('message').textContent='这次分享已到期，请让对方重新发一份。';
+      } else {
+        get('message').textContent='链接没有完整打开，请让对方重新发送。';
+      }
+    } finally {
+      if(run===version)delivery=null;
     }
   }
+  get('retry-menu').addEventListener('click',open);
   get('share').addEventListener('click', async () => {
     const text=replyText(), run=version;
     if (!text) return;
