@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-2NcsqxDjmH7SOZIc1OJb8fOYDVwaNCQl5/RqhxKhmEk='; style-src 'sha256-WgUiZ+93SUTUB24lZc73GiNT6jARX+kqgIlH+LaSP2s='; img-src data:; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-qaZhbDPIMkWyk2AgV7QES3V5pbK0Xu24TaE0GjNunXY='; style-src 'sha256-K2+QvEn6L/KjQdhc74pP/8C/AqapulHEJcp5/l9JSYg='; img-src data:; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#f7f6ef">
@@ -25,6 +25,7 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
 .options {display:flex;flex-wrap:wrap;gap:.5rem} .options label {display:flex;align-items:center;gap:.45rem;border:1px solid #cbd6ce;border-radius:.7rem;min-height:44px;padding:.4rem .7rem;cursor:pointer} .options label:has(input:checked) {background:#edf4ea;border-color:#27704c} .options input {margin:0}
 #hungers {display:grid;grid-template-columns:repeat(5,minmax(0,1fr))} #hungers label {position:relative;justify-content:center;font-weight:600;padding:.25rem} #hungers label:has(input:checked) {background:#24583e;color:#fff} #hungers label:focus-within {outline:3px solid #ab582f;outline-offset:2px} #hungers input {position:absolute;opacity:0} #hunger-guide {color:#4c6355;font-size:.94rem;margin:0 0 .6rem}
 #taste-entry {display:block;margin-top:.65rem} #your-taste {display:block;width:100%;margin-top:.2rem;padding:.65rem;border:1px solid #8ba395;border-radius:8px;font:inherit} input:focus-visible {outline:3px solid #ab582f;outline-offset:3px}
+#tastes label {max-width:100%;overflow-wrap:anywhere} #tastes input {flex:none} #taste-status {font-size:.93rem;color:#4c6355}
 #guest-serve-time {font:inherit;color:inherit;padding:.4rem .65rem;min-height:44px;border:1px solid #8ba395;border-radius:8px;background:#fff}
   </style>
 </head>
@@ -37,6 +38,7 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
     <fieldset aria-describedby="hunger-guide"><legend>到开饭时，我们预计会有多饿？</legend><p id="hunger-guide">1 分 = 一点也不饿，10 分 = 非常饿</p><div class="options" id="hungers"></div></fieldset>
     <fieldset><legend>这顿你想吃什么口味？</legend><div class="options" id="tastes"></div>
       <label id="taste-entry" hidden>想吃的味道<input id="your-taste" maxlength="160" placeholder="比如蒜香，或想喝带点酸的热汤" disabled></label>
+      <p id="taste-status" role="status" hidden></p>
     </fieldset>
   </form>
   <section id="choices" hidden>
@@ -53,7 +55,7 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
   </div>
   <noscript><p>请开启浏览器的 JavaScript 以阅读链接。</p></noscript>
 </main>
-<script src="./kitchen-survey.js?v=3"></script>
+<script src="./kitchen-survey.js?v=4"></script>
 <script src="./kitchen-menu-link.js?v=1"></script>
 <script>
 (() => {
@@ -93,6 +95,8 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
     for(const fieldset of get('survey').querySelectorAll('fieldset'))fieldset.disabled=false;
     get('your-taste').disabled = true;
     get('your-taste').setCustomValidity('');
+    get('taste-status').hidden=true;
+    get('tastes').replaceChildren();
     get('taste-entry').hidden = get('survey').hidden = get('reply-tools').hidden = true;
     get('choices').hidden = true;
     get('retry-menu').hidden = true;
@@ -108,11 +112,21 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
     const label=node('label'), input=node('input');
     input.type='radio'; input.name=name; input.value=value; input.required=true; input.defaultChecked=checked;
     label.append(input,document.createTextNode(title)); get(container).append(label);
+    return input;
   }
   for (let score=1;score<=10;score++) choice('hungers','hunger',String(score),String(score));
-  for (const taste of presets) choice('tastes','taste',taste,taste,taste==='随意');
-  choice('tastes','taste','custom','其他，我自己填');
-  function showSurvey(token,data) {
+  function paintTastes(options) {
+    const rows=options.length?options:presets.map(taste=>({label:taste,taste}));
+    const choices=rows.some(row=>row.taste==='随意')?rows:[{label:'随意',taste:'随意'},...rows];
+    get('tastes').replaceChildren();
+    for(const [index,{taste,label}] of choices.entries()){
+      const input=choice('tastes','taste','option-'+index,label,taste==='随意');
+      input.dataset.taste=taste;
+      if(label!==taste)input.parentElement.title=taste;
+    }
+    choice('tastes','taste','custom','其他，我自己填');
+  }
+  function showSurvey(token,data,options=[],tasteNotice='') {
     if(!/^[\w-]{22}$/.test(token))throw Error('invalid survey');
     if(!data || !['早餐','午餐','晚餐'].includes(data.meal) ||
       (data.time!==undefined && (typeof data.time!=='string' || (data.time && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(data.time)))) ||
@@ -131,6 +145,11 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
       return;
     }
     survey={token,slot,live:data.live===true,exp:data.exp};
+    paintTastes(options);
+    if(tasteNotice){
+      get('taste-status').textContent=tasteNotice;
+      get('taste-status').hidden=false;
+    }
     get('guest-serve-time').value=data.time||'';
     get('title').textContent=slot;
     get('message').textContent=survey.live?'估一下你们两人开饭时有多饿，再选你想吃的口味。提交后，他可以在自己的问卷里点开你的回复。':'填好你们的饥饿程度和你想吃的口味后，把完整回复发给他，供他填写这顿的点菜问卷。';
@@ -153,12 +172,12 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
       get('status').textContent='这次问卷已过期，请让对方重新发一份。';
       return null;
     }
-    const form=get('survey'), hunger=form.elements.hunger.value, choice=form.elements.taste.value;
-    const custom=choice==='custom', field=get('your-taste');
-    const taste=custom?field.value.replace(/[\s\u0000-\u001f\u007f]+/gu,' ').trim():choice;
+    const form=get('survey'), hunger=form.elements.hunger.value, selected=get('tastes').querySelector(':checked');
+    const custom=selected?.value==='custom', field=get('your-taste');
+    const taste=custom?field.value.replace(/[\s\u0000-\u001f\u007f]+/gu,' ').trim():selected?.dataset.taste;
     field.setCustomValidity(custom && (!taste || Array.from(taste).length>80)?'请写 1 到 80 个字的口味。':'');
     if(!form.reportValidity())return null;
-    return {hunger,taste,tasteMode:custom?'custom':'preset',serveTime:get('guest-serve-time').value};
+    return {hunger,taste,tasteMode:custom||!presets.includes(taste)?'custom':'preset',serveTime:get('guest-serve-time').value};
   }
   function replyText() {
     if(!survey)return reply;
@@ -254,7 +273,17 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
       if (hash.length > 20500) throw Error('length');
       if(hash.startsWith('#q')){
         const data=window.KitchenSurvey.readCompactSurvey(hash);
-        showSurvey(data.token,data);
+        let choices=[], notice='';
+        if(!hash.includes('.')){
+          notice='这张旧问卷只带了基础口味。想看以前选过的口味，可以请他重新复制问卷链接。';
+        } else if(data.exp>Date.now()){
+          try {
+            choices=await window.KitchenSurvey.readEmbeddedTasteOptions(hash);
+          } catch {
+            notice='这张问卷里的口味选项没有读出来，可以先选基础口味或自己填。';
+          }
+        }
+        if(run===version)showSurvey(data.token,data,choices,notice);
         return;
       }
       const parts = hash.split('.');

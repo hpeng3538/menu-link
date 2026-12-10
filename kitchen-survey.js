@@ -49,11 +49,12 @@
     view.setUint8(22,meals.indexOf(meal)+(live?3:0));
     view.setUint16(23,Math.floor(expiresAt/2**32));
     view.setUint32(25,expiresAt%2**32);
-    return {token:encode(secret),expiresAt,url:viewer+'?2#q'+encode(bytes)};
+    return {token:encode(secret),expiresAt,url:viewer+'?3#q'+encode(bytes)};
   }
   function readCompactSurvey(hash) {
-    if(typeof hash!=='string'||!/^#q[A-Za-z0-9_-]{39}$/.test(hash)) throw Error('问卷链接无效。');
-    const encoded=hash.slice(2),bytes=decode(encoded),view=new DataView(bytes.buffer);
+    const match=typeof hash==='string'&&/^#q([A-Za-z0-9_-]{39})(?:\.p[A-Za-z0-9_-]{39,7000}|\.t1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,4000})?$/.exec(hash);
+    if(!match) throw Error('问卷链接无效。');
+    const encoded=match[1],bytes=decode(encoded),view=new DataView(bytes.buffer);
     const day=view.getInt32(16),minute=view.getUint16(20),mode=view.getUint8(22);
     const exp=view.getUint16(23)*2**32+view.getUint32(25);
     const date=new Date(day*dayMs);
@@ -69,14 +70,78 @@
     if (words[1]!==token) throw Error('这是另一张问卷的回复。');
     return answers(JSON.parse(decoder.decode(decode(words[2]))));
   }
+  async function encryptionKey(token,purpose) {
+    checkToken(token);
+    const bytes=await crypto.subtle.digest('SHA-256',encoder.encode('daily-kitchen/'+purpose+'/v1/encryption/'+token));
+    return crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['encrypt','decrypt']);
+  }
   async function room(token) {
     checkToken(token);
-    // The random secret stays in the shared URL fragment. The relay receives a separately derived topic.
-    const derive = label => crypto.subtle.digest('SHA-256',encoder.encode('daily-kitchen/reply/v1/'+label+'/'+token));
-    const [topicBytes,keyBytes]=await Promise.all([derive('topic'),derive('encryption')]);
-    const topic='kitchen-'+encode(new Uint8Array(topicBytes));
-    const key=await crypto.subtle.importKey('raw',keyBytes,'AES-GCM',false,['encrypt','decrypt']);
-    return {url:relay+'/'+topic,key};
+    // The invitation secret stays in the fragment. The reply relay sees a derived topic.
+    const [topicBytes,key]=await Promise.all([
+      crypto.subtle.digest('SHA-256',encoder.encode('daily-kitchen/reply/v1/topic/'+token)),
+      encryptionKey(token,'reply')
+    ]);
+    return {url:relay+'/kitchen-'+encode(new Uint8Array(topicBytes)),key};
+  }
+  function tasteOptions(rows) {
+    if(!Array.isArray(rows)||!rows.length||rows.length>8)throw Error('问卷口味选项无效。');
+    const seen=new Set();
+    return rows.map(row=>{
+      const label=typeof row==='string'?row:row?.label;
+      const taste=typeof row==='string'?row:row?.taste;
+      if(![label,taste].every(s=>typeof s==='string'&&s.trim()&&[...s].length<=80&&!/[\u0000-\u001f\u007f]/u.test(s))||seen.has(taste))throw Error('问卷口味选项无效。');
+      seen.add(taste);
+      return {label,taste};
+    });
+  }
+  // Option text cannot contain controls. Use single-byte delimiters and preset codes
+  // so a few short Chinese answers fit in a link without shipping a private dictionary.
+  function packTasteOptions(rows) {
+    return encoder.encode(tasteOptions(rows).map(({label,taste})=>{
+      const index=presets.indexOf(taste);
+      if(index>=0&&label===taste)return String.fromCharCode(8+index);
+      return label===taste?taste:taste+'\x01'+label;
+    }).join('\x00'));
+  }
+  function unpackTasteOptions(bytes) {
+    return tasteOptions(decoder.decode(bytes).split('\x00').map(option=>{
+      if(option.length===1&&option.charCodeAt(0)>=8&&option.charCodeAt(0)<8+presets.length)
+        return presets[option.charCodeAt(0)-8];
+      const parts=option.split('\x01');
+      if(parts.length>2)throw Error('口味数据有误。');
+      return {label:parts[1]??parts[0],taste:parts[0]};
+    }));
+  }
+  async function embedTasteOptions(url,options) {
+    if(typeof url!=='string'||!['?2#q','?3#q'].some(version=>url.startsWith(viewer+version)))throw Error('问卷链接无效。');
+    const hash=url.slice(url.indexOf('#')),{token,exp}=readCompactSurvey(hash);
+    if(Date.now()>=exp)throw Error('问卷已到期。');
+    const base=hash.split('.')[0],iv=crypto.getRandomValues(new Uint8Array(12));
+    const key=await encryptionKey(token,'taste-options');
+    const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encoder.encode(base)},key,packTasteOptions(options));
+    const sealed=new Uint8Array(iv.length+cipher.byteLength);
+    sealed.set(iv);
+    sealed.set(new Uint8Array(cipher),iv.length);
+    return viewer+'?3'+base+'.p'+encode(sealed);
+  }
+  async function readEmbeddedTasteOptions(hash) {
+    const {token,exp}=readCompactSurvey(hash);
+    const separator=hash.indexOf('.');
+    if(separator<0)return [];
+    if(Date.now()>=exp)throw Error('问卷已到期。');
+    const key=await encryptionKey(token,'taste-options');
+    if(hash.startsWith('.t1.',separator)){
+      const [,iv,cipher]=hash.slice(separator+1).split('.');
+      const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(iv)},key,decode(cipher));
+      const data=JSON.parse(decoder.decode(plain));
+      if(data.expiresAt!==exp)throw Error('口味数据有误。');
+      return tasteOptions(data.choices);
+    }
+    const sealed=decode(hash.slice(separator+2));
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:sealed.subarray(0,12),
+      additionalData:encoder.encode(hash.slice(0,separator))},key,sealed.subarray(12));
+    return unpackTasteOptions(plain);
   }
   async function sendReply(token,input,{signal}={}) {
     const answer=answers(input), {url,key}=await room(token);
@@ -146,5 +211,6 @@
       throw error;
     }
   }
-  globalThis.KitchenSurvey={createSurvey,readCompactSurvey,readSurveyReply,sendReply,watchReply,hungerLabel,isValidHunger};
+  globalThis.KitchenSurvey={createSurvey,readCompactSurvey,readSurveyReply,
+    embedTasteOptions,readEmbeddedTasteOptions,sendReply,watchReply,hungerLabel,isValidHunger};
 })();
