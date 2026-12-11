@@ -113,6 +113,78 @@
       return {label:parts[1]??parts[0],taste:parts[0]};
     }));
   }
+  // Wire vocabulary for ordinary cooking terms. Keep the order stable across
+  // releases. Which terms appear, their order and any free text stay in the invite.
+  const tasteWords=[...presets,...('、 ， , / 和 有 想 要 不 少 多 微 重 特 别 偏 一点 口味 '+
+    '清爽 爽口 清香 咸鲜 鲜甜 鲜辣 麻辣 酸辣 酸香 蒜香 葱香 姜香 酱香 奶香 椒香 孜然 咖喱 烟熏 '+
+    '咸 甜 酸 苦 辣 麻 鲜 香 淡 浓 爽 吃 好吃 香脆 酥脆 软糯 滑嫩 入味 下饭 锅气 '+
+    '红烧 清蒸 水煮 香煎 烧烤 小炒 炖汤 凉拌 热汤 干拌 面 汤 粥 饭 '+
+    '白 黑 红 青 黄 绿 辣椒 花椒 胡椒 柠檬 青柠 番茄 菌菇 松露 海鲜 鱼子酱 '+
+    '鸡肉 牛肉 和牛 猪肉 鸭肉 鱼肉 虾仁 豆腐 蔬菜 鸡蛋 芝士 奶油 黄油 蒜 葱 姜').split(' ')];
+  const tasteCodes=new Map(tasteWords.map((word,index)=>[word,index+3]));
+  const longestWords=[...tasteWords].sort((a,b)=>b.length-a.length);
+  const literalDecoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+  function packShortTastes(rows) {
+    const options=tasteOptions(rows);
+    if(options.length===presets.length&&options.every(({taste,label},i)=>taste===presets[i]&&label===taste))return new Uint8Array();
+    const bytes=[];
+    function writeField(text){
+      let literal='';
+      function flush(){
+        if(literal){bytes.push(2,...encoder.encode(literal),0);literal='';}
+      }
+      for(let i=0;i<text.length;){
+        const word=longestWords.find(word=>text.startsWith(word,i));
+        if(word){flush();bytes.push(tasteCodes.get(word));i+=word.length;}
+        else{literal+=text[i++];}
+      }
+      flush();
+    }
+    for(const {label,taste} of options){
+      if(label===taste&&tasteCodes.has(taste)){bytes.push(tasteCodes.get(taste));continue;}
+      bytes.push(0);
+      writeField(taste);
+      if(label!==taste){bytes.push(1);writeField(label);}
+      bytes.push(0);
+    }
+    return Uint8Array.from(bytes);
+  }
+  function unpackShortTastes(bytes) {
+    if(!bytes.length)return tasteOptions(presets);
+    const rows=[];
+    let i=0;
+    function readWord(code){
+      const word=tasteWords[code-3];
+      if(!word)throw Error('口味数据有误。');
+      return word;
+    }
+    function readField(){
+      let value='';
+      while(i<bytes.length&&bytes[i]>1){
+        const code=bytes[i++];
+        if(code===2){
+          const end=bytes.indexOf(0,i);
+          if(end<=i)throw Error('口味数据有误。');
+          value+=literalDecoder.decode(bytes.subarray(i,end));
+          i=end+1;
+        } else value+=readWord(code);
+      }
+      return value;
+    }
+    while(i<bytes.length){
+      const code=bytes[i++];
+      if(code!==0){rows.push(readWord(code));}
+      else{
+        const taste=readField();
+        let label=taste;
+        if(bytes[i]===1){i++;label=readField();}
+        if(bytes[i++]!==0)throw Error('口味数据有误。');
+        rows.push({label,taste});
+      }
+      if(rows.length>8)throw Error('口味数据有误。');
+    }
+    return tasteOptions(rows);
+  }
   async function embedTasteOptions(url,options) {
     if(typeof url!=='string'||!['?2#q','?3#q'].some(version=>url.startsWith(viewer+version)))throw Error('问卷链接无效。');
     const hash=url.slice(url.indexOf('#')),{token,exp}=readCompactSurvey(hash);
@@ -142,6 +214,83 @@
     const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:sealed.subarray(0,12),
       additionalData:encoder.encode(hash.slice(0,separator))},key,sealed.subarray(12));
     return unpackTasteOptions(plain);
+  }
+
+  // One sealed packet per invitation. A newly generated secret is used once under
+  // this purpose; reissuing an old invitation instead supplies a fresh random IV.
+  async function sealInvitation(data,choices,reissue) {
+    const {token,date,meal,time,exp,live}=data;
+    checkToken(token);
+    const day=Date.parse(date+'T00:00:00Z')/dayMs;
+    if(!Number.isInteger(day)||new Date(day*dayMs).toISOString().slice(0,10)!==date||
+        !meals.includes(meal)||(time!==''&&!isServeTime(time))||typeof live!=='boolean'||
+        !Number.isSafeInteger(exp)||exp<=Date.now()||exp>=2**48)throw Error('问卷时间无效。');
+    const offset=day-Math.floor(exp/dayMs);
+    const extended=offset < -127 || offset > 127;
+    const tastes=packShortTastes(choices);
+    const header=extended?13:9;
+    const plain=new Uint8Array(header+tastes.length),view=new DataView(plain.buffer);
+    view.setUint16(0,Math.floor(exp/2**32));
+    view.setUint32(2,exp%2**32);
+    const minute=time?Number(time.slice(0,2))*60+Number(time.slice(3)):noTime;
+    view.setUint16(6,minute+2048*(meals.indexOf(meal)+(live?3:0)));
+    view.setInt8(8,extended?-128:offset);
+    if(extended)view.setInt32(9,day);
+    plain.set(tastes,header);
+    const prefix=reissue?'#s.':'#s';
+    const iv=reissue?crypto.getRandomValues(new Uint8Array(12)):new Uint8Array(12);
+    const key=await encryptionKey(token,reissue?'reissued-invite':'single-invite');
+    const cipher=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,tagLength:96},key,plain));
+    const packet=new Uint8Array(16+(reissue?12:0)+cipher.length);
+    packet.set(decode(token));
+    if(reissue)packet.set(iv,16);
+    packet.set(cipher,reissue?28:16);
+    return viewer+'?4'+prefix+encode(packet);
+  }
+  async function createInvitation({date,meal,time='',live=true},choices){
+    const token=encode(crypto.getRandomValues(new Uint8Array(16)));
+    const expiresAt=Date.now()+lifetime;
+    const url=await sealInvitation({token,date,meal,time,exp:expiresAt,live},choices,false);
+    return {token,expiresAt,url};
+  }
+  async function readInvitation(hash){
+    const match=typeof hash==='string' && /^#s(\.?)([A-Za-z0-9_-]{50,9000})$/.exec(hash);
+    if(!match)throw Error('问卷链接无效。');
+    const packet=decode(match[2]),reissue=Boolean(match[1]),offset=reissue?28:16;
+    if(packet.length<offset+21||encode(packet)!==match[2])throw Error('问卷链接无效。');
+    const token=encode(packet.subarray(0,16));
+    const key=await encryptionKey(token,reissue?'reissued-invite':'single-invite');
+    const iv=reissue?packet.subarray(16,28):new Uint8Array(12);
+    const plain=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv,tagLength:96},key,packet.subarray(offset)));
+    const view=new DataView(plain.buffer);
+    const exp=view.getUint16(0)*2**32+view.getUint32(2);
+    const flags=view.getUint16(6),minute=flags%2048,mode=Math.floor(flags/2048);
+    const days=view.getInt8(8),extended=days===-128;
+    const day=extended?view.getInt32(9):Math.floor(exp/dayMs)+days;
+    const date=new Date(day*dayMs);
+    if(mode>=6||minute>noTime||!exp||!Number.isFinite(date.valueOf())||
+        date.getUTCFullYear()<0||date.getUTCFullYear()>9999)throw Error('问卷链接无效。');
+    const time=minute===noTime?'':[Math.floor(minute/60),minute%60].map(n=>String(n).padStart(2,'0')).join(':');
+    const choices=unpackShortTastes(plain.subarray(extended?13:9));
+    return {token,date:date.toISOString().slice(0,10),meal:meals[mode%3],time,live:mode>=3,exp,choices};
+  }
+  async function shortenInvitation(url,fallbackChoices,legacy={}){
+    const parsed=new URL(url);
+    if(parsed.origin+parsed.pathname!==viewer)throw Error('问卷链接无效。');
+    const hash=parsed.hash;
+    if(hash.startsWith('#s'))return url;
+    let data,choices=fallbackChoices;
+    if(hash.startsWith('#q')){
+      data=readCompactSurvey(hash);
+      if(hash.includes('.'))choices=await readEmbeddedTasteOptions(hash);
+    }else{
+      const match=/^#ask=v1\.([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{1,512})$/.exec(hash);
+      if(!match)throw Error('问卷链接无效。');
+      const old=JSON.parse(decoder.decode(decode(match[2])));
+      data={date:old.date,meal:old.meal,time:old.time??'',live:old.live===true,
+        exp:old.exp??legacy.expiresAt,token:match[1]};
+    }
+    return sealInvitation(data,choices,true);
   }
   async function sendReply(token,input,{signal}={}) {
     const answer=answers(input), {url,key}=await room(token);
@@ -211,6 +360,6 @@
       throw error;
     }
   }
-  globalThis.KitchenSurvey={createSurvey,readCompactSurvey,readSurveyReply,
+  globalThis.KitchenSurvey={createSurvey,readCompactSurvey,readSurveyReply,createInvitation,readInvitation,shortenInvitation,
     embedTasteOptions,readEmbeddedTasteOptions,sendReply,watchReply,hungerLabel,isValidHunger};
 })();

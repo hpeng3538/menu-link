@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-qaZhbDPIMkWyk2AgV7QES3V5pbK0Xu24TaE0GjNunXY='; style-src 'sha256-K2+QvEn6L/KjQdhc74pP/8C/AqapulHEJcp5/l9JSYg='; img-src data:; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-OArhJMlzMyyIY6U70pEa4RT+XArxx8/9fLl1JWqbDC4='; style-src 'sha256-K2+QvEn6L/KjQdhc74pP/8C/AqapulHEJcp5/l9JSYg='; img-src data:; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#f7f6ef">
@@ -55,7 +55,7 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
   </div>
   <noscript><p>请开启浏览器的 JavaScript 以阅读链接。</p></noscript>
 </main>
-<script src="./kitchen-survey.js?v=4"></script>
+<script src="./kitchen-survey.js?v=5"></script>
 <script src="./kitchen-menu-link.js?v=1"></script>
 <script>
 (() => {
@@ -271,6 +271,11 @@ button.secondary {background:#fff;color:#24583e} button:disabled {opacity:.45;cu
     if (!hash) { get('message').textContent = '请打开对方发来的问卷或选菜链接。'; return; }
     try {
       if (hash.length > 20500) throw Error('length');
+      if(hash.startsWith('#s')){
+        const data=await window.KitchenSurvey.readInvitation(hash);
+        if(run===version)showSurvey(data.token,data,data.choices);
+        return;
+      }
       if(hash.startsWith('#q')){
         const data=window.KitchenSurvey.readCompactSurvey(hash);
         let choices=[], notice='';
